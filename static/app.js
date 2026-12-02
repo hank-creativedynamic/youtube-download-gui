@@ -48,7 +48,7 @@ function compactMessage(value,fallback="",limit=220){
   const message=String(value||fallback).replace(/https?:\/\/[^\s<>]+/g,"").replace(/\s+/g," ").replace(/^ERROR:\s*/i,"").trim();
   return message.length>limit?message.slice(0,limit-1).trimEnd()+"…":message||fallback;
 }
-function isAuthBlocked(job){return job.status==="failed"&&(job.auth_blocked===true||job.error_kind==="authentication");}
+function isAuthBlocked(job){return job.status==="failed"&&job.auth_blocked===true;}
 function authBlockedCount(){return (state?.jobs||[]).filter(isAuthBlocked).length;}
 function authJobMessage(){
   const kind=state?.auth_issue?.kind;

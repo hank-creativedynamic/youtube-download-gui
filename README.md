@@ -35,9 +35,15 @@ Opening this interface in Brave does not automatically share your Brave sign-in 
 2. Open **Preferences**, choose the browser where you signed in under **Use a browser login**—including **Brave**—then choose **Save preferences**.
 3. Choose **Test YouTube access**. If access succeeds, choose **Retry affected downloads** to resume those queue items.
 
+If YouTube is signed in under another profile, fill in **Optional browser profile** with its folder name, such as `Default` or `Profile 1`. Leave it blank to use the most recently used profile.
+
 The queue pauses when YouTube requires sign-in so the same problem does not keep failing later downloads. Retrying affected items keeps their existing destinations and partial files. Other failed jobs and completed downloads are retained.
 
-On macOS, reading Brave's session may show a Keychain permission prompt. If the browser session cannot be read, use the error guidance in **Details**. A valid browser session can still encounter YouTube verification or request limits; it does not guarantee access to every video. See yt-dlp's [cookie guidance](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp) and [YouTube session guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies).
+On macOS, reading Brave's session may show a Keychain permission prompt. If macOS denies access to Brave's profile, allow browser-data access for **youtube download gui** in **Privacy & Security**, reopen the app, then test access again. The app reports that permission failure explicitly.
+
+On Windows, a browser can lock its cookie database. If that error appears, display the interface in another browser before fully quitting the signed-in browser; keep the signed-in browser closed while downloading. Firefox is also a supported login source. Use the error guidance in **Details** for browser or system access problems.
+
+A valid browser session can still encounter YouTube verification or request limits; it does not guarantee access to every video. See yt-dlp's [cookie guidance](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp) and [YouTube session guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies).
 
 ### 4K UHD H.264 MP4
 
