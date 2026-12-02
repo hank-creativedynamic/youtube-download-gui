@@ -1,0 +1,7 @@
+.engine/
+.runtime/
+data/
+downloads/
+__pycache__/
+*.pyc
+.DS_Store

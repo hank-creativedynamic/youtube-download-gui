@@ -1,0 +1,111 @@
+youtube download gui — third-party notices
+
+This app includes separately runnable third-party tools and their libraries.
+Their copyright and license terms remain with their respective authors.
+Full license texts are in licenses/. Corresponding media-tool source archives,
+the small LAME export-list patch, and the exact build script accompany this
+notice. SOURCES.json records versions, origins, and SHA256 hashes.
+
+FFmpeg 9.1 and FFprobe 9.1
+Copyright (c) 2000-2026 the FFmpeg developers.
+https://ffmpeg.org/
+License for the included Mac configuration: GNU General Public License,
+version 2 or (at your option) any later version.
+See licenses/FFmpeg-GPL-2.0.txt and licenses/FFmpeg-LICENSE.md.
+
+The included Mac build enables GPL software libx264 H.264 encoding and
+disables nonfree options. Its external codec libraries are LAME, x264 and dav1d;
+these libraries and FFmpeg's own libraries are dynamically linked.
+Its unmodified upstream source is sources/ffmpeg-9.1.tar.xz. The build options
+are recorded in build_ffmpeg_macos.sh and the per-architecture build reports.
+The media tools are separate executables, not proprietary app code. You may
+replace, modify, rebuild, and debug them under their licenses. No restriction
+on reverse engineering for modification/debugging of these components is
+imposed by this application.
+
+LAME 3.100 (libmp3lame)
+Copyright (c) the LAME project and contributing authors; see source files.
+https://lame.sourceforge.io/
+License: GNU Library General Public License, version 2 or any later version.
+See licenses/LAME-LGPL-2.0.txt.
+The source is sources/lame-3.100.tar.gz. A one-line obsolete-export correction
+is recorded in lame-export.patch and applied by build_ffmpeg_macos.sh.
+LAME is supplied as a shared, separately replaceable library.
+
+x264 software H.264 encoder
+Copyright (c) the x264 project and contributing authors.
+https://code.videolan.org/videolan/x264
+License: GNU General Public License, version 2 or any later version.
+See licenses/x264-GPL-2.0.txt and the complete matching source archive
+sources/x264-0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee.tar.gz.
+The exact commit matches the pinned x264 source in the Windows build recipe.
+The Mac build uses the shared library; no hardware encoder is required.
+
+dav1d 1.5.5 software AV1 decoder
+Copyright (c) 2018-2025, VideoLAN and dav1d authors.
+https://code.videolan.org/videolan/dav1d
+License: BSD 2-Clause; see licenses/dav1d-BSD-2-Clause.txt.
+The complete unmodified source is sources/dav1d-1.5.5.tar.bz2. The shared
+library includes 8-bit and high-bit-depth AV1 decoding and ARM/Intel assembly
+optimizations. Its build is recorded in build_ffmpeg_macos.sh. Meson1.12.1
+and Ninja1.13.2 are build-only tools and are not required to run the app.
+
+Rebuilding the media tools
+On a macOS build machine with Xcode Command Line Tools, make, Python 3,
+Meson and Ninja, and NASM 2.13+ for Intel assembly (NASM_BINARY can point to a private NASM):
+  ./build_ffmpeg_macos.sh ./sources /tmp/ydg-media-tools /tmp/ydg-media-build
+The script builds both arm64 and x86_64 tools targeting macOS 11 or newer.
+The distributed application does not require users to install build tools.
+The script verifies the FFmpeg, LAME, x264, dav1d and private build-tool source
+archive hashes before compiling. The shipped x264 libraries enable ARM NEON
+and Intel SIMD assembly; no system-wide assembler is needed at runtime. The FFmpeg
+release signature is included as published; detached-signature verification
+was not performed for this package. Its archive SHA256 was independently
+checked against the Homebrew formula metadata.
+
+The tools are provided without any warranty, including implied warranties
+of merchantability or fitness for a particular purpose. Consult each
+component's complete license for its exact terms.
+
+Other included runtime tools
+
+yt-dlp 2026.11.23 — https://github.com/yt-dlp/yt-dlp
+The yt-dlp application code is under the Unlicense. The official standalone
+executables bundle additional components under their own licenses.
+See licenses/yt-dlp-LICENSE.txt and licenses/yt-dlp-THIRD_PARTY_LICENSES.txt.
+The latter is the upstream aggregate notice, including Python and bundled
+networking, cryptography, metadata, and JavaScript support dependencies.
+
+Deno 2.9.8 — https://github.com/denoland/deno
+Copyright 2018-2026 the Deno authors. MIT license.
+See licenses/Deno-LICENSE.txt. The embedded V8 runtime is under the BSD-style
+license in licenses/V8-LICENSE.txt. These components retain their original
+licenses and copyright notices.
+
+Mac app Python 3.11.2 — https://www.python.org/
+Copyright (c) 2001 Python Software Foundation; All Rights Reserved.
+Python is distributed under the PSF License Version 2 and the historical
+licenses reproduced in licenses/Python-3.11.2-LICENSE.txt. The Python runtime
+is included without modifications to its source.
+
+PyInstaller 6.22.3 — https://pyinstaller.org/
+The app uses an unmodified PyInstaller bootloader. The PyInstaller GPL terms
+include a special exception permitting distribution of applications made
+with the tool under their own terms. See the full terms and exception in
+licenses/PyInstaller-6.22.3-COPYING.txt. Building this app does not make its
+own source code or the other separately licensed tools PyInstaller code.
+
+Windows package
+The Windows distribution includes Python 3.13.17, yt-dlp 2026.11.23, Deno
+2.9.8, and the BtbN FFmpeg/FFprobe shared build
+n9.1-7-gb19b76de55-20261130. Unlike the Mac configuration described above,
+that Windows FFmpeg build enables GPL, version3 and software libx264, and
+is licensed under GPLv3 or later.
+Its full licenses, build configuration, provenance, original documentation,
+exact FFmpeg source snapshot, and BtbN build recipe accompany the Windows
+package in bundle/licenses/. Python's license is bundle/python/LICENSE.txt.
+The Mac FFmpeg source archive is not the Windows build's source snapshot.
+
+No affiliation or endorsement
+These upstream projects and their authors do not sponsor or endorse this
+application. Their names identify the components used.

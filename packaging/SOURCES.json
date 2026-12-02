@@ -1,0 +1,78 @@
+{
+  "build_script": "build_ffmpeg_macos.sh",
+  "minimum_macos": "11.0",
+  "architectures": [
+    "arm64",
+    "x86_64"
+  ],
+  "sources": [
+    {
+      "component": "FFmpeg",
+      "version": "9.1",
+      "archive": "sources/ffmpeg-9.1.tar.xz",
+      "source_url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+      "license": "GPL-2.0-or-later",
+      "modifications": "No source changes. Configuration enables GPL software libx264 encoding, libdav1d software AV1 decoding, and shared libraries. Mach-O install names are relocated for portability.",
+      "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+      "checksum_reference": "https://formulae.brew.sh/api/formula/ffmpeg.json",
+      "release_signature": "sources/ffmpeg-9.1.tar.xz.asc",
+      "signing_key": "sources/ffmpeg-release.asc",
+      "signature_verified": false
+    },
+    {
+      "component": "LAME",
+      "version": "3.100",
+      "archive": "sources/lame-3.100.tar.gz",
+      "source_url": "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz",
+      "license": "LGPL-2.0-or-later",
+      "modifications": "Remove obsolete undefined lame_init_old export on current macOS linkers; see lame-export.patch. Mach-O install name relocated for portability.",
+      "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e",
+      "checksum_reference": "Homebrew installed lame 3.100 formula (.brew/lame.rb) and original upstream source archive"
+    },
+    {
+      "component": "x264",
+      "version": "commit 0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee",
+      "archive": "sources/x264-0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee.tar.gz",
+      "source_url": "https://code.videolan.org/videolan/x264/-/archive/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee/x264-0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee.tar.gz",
+      "license": "GPL-2.0-or-later",
+      "sha256": "d0967a1348c85dfde363bb52610403be898171493100561efa0dd05d5fd1ae50",
+      "checksum_reference": "SHA256 of the official HTTPS archive at the exact commit pinned by the included Windows FFmpeg build recipe",
+      "modifications": "No source changes. Shared 8-bit library; SIMD assembly enabled on arm64 with Clang and x86_64 with NASM 2.16.03. Architecture-specific compiler flags and PIC."
+    },
+    {
+      "component": "pkgconf (build-only)",
+      "version": "1.8.1",
+      "archive": "sources/pkgconf-1.8.1.tar.xz",
+      "source_url": "https://distfiles.ariadne.space/pkgconf/pkgconf-1.8.1.tar.xz",
+      "license": "ISC",
+      "sha256": "644361ada2942be05655d4452eb018791647c31bba429b287f1f68deb2dc6840",
+      "modifications": "No source changes. Used privately on the build machine; not required at app runtime."
+    },
+    {
+      "component": "NASM (build-only)",
+      "version": "2.16.03",
+      "archive": "sources/nasm-2.16.03.tar.xz",
+      "source_url": "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz",
+      "sha256": "1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148",
+      "license": "BSD-2-Clause",
+      "modifications": "No source changes. Private build tool for Intel x264 assembly; not used by the app at runtime."
+    },
+    {
+      "component": "dav1d",
+      "version": "1.5.5",
+      "archive": "sources/dav1d-1.5.5.tar.bz2",
+      "source_url": "https://code.videolan.org/videolan/dav1d/-/archive/1.5.5/dav1d-1.5.5.tar.bz2",
+      "license": "BSD-2-Clause",
+      "sha256": "afc5378daba30eafd11d7b4f0ec863270d7b175f38393a2e1e0ff76f3a45c8b9",
+      "checksum_reference": "https://formulae.brew.sh/api/formula/dav1d.json",
+      "modifications": "No source changes. Shared software AV1 decoder with assembly optimizations and bitdepths 8 and 16 (8/10/12-bit AV1). Cross-compiled for arm64 and x86_64 targeting macOS11. Mach-O install name relocated for portability."
+    }
+  ],
+  "build_tools": {
+    "Meson": "1.12.1",
+    "Ninja": "1.13.2",
+    "NASM": "2.16.03",
+    "AppleClang": "17.0.0",
+    "runtime_requirement": false
+  }
+}
