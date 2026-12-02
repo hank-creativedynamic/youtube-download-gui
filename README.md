@@ -27,6 +27,18 @@ The Mac app is locally signed but is not Apple-notarized, so macOS may block its
 
 Downloads can be paused, resumed, retried, or cancelled. **Details** shows the log and recovery guidance. **Clear queue** stops current downloads and removes all queue records after confirmation. Downloaded files and partial files stay on disk.
 
+### When YouTube asks you to sign in
+
+Opening this interface in Brave does not automatically share your Brave sign-in with the downloader. Browser login is off until you choose it.
+
+1. Use **Open video** to check the affected video in your browser. Sign in to YouTube there and complete any verification it requests.
+2. Open **Preferences**, choose the browser where you signed in under **Use a browser login**—including **Brave**—then choose **Save preferences**.
+3. Choose **Test YouTube access**. If access succeeds, choose **Retry affected downloads** to resume those queue items.
+
+The queue pauses when YouTube requires sign-in so the same problem does not keep failing later downloads. Retrying affected items keeps their existing destinations and partial files. Other failed jobs and completed downloads are retained.
+
+On macOS, reading Brave's session may show a Keychain permission prompt. If the browser session cannot be read, use the error guidance in **Details**. A valid browser session can still encounter YouTube verification or request limits; it does not guarantee access to every video. See yt-dlp's [cookie guidance](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp) and [YouTube session guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies).
+
 ### 4K UHD H.264 MP4
 
 Choose **4K UHD · H.264 MP4** for video up to 2160p, saved as an H.264/AAC MP4. Compatible streams are kept when possible; software conversion runs when required. Lower-resolution sources are preserved without upscaling. Conversion can take longer than the download, especially for 4K video.

@@ -22,6 +22,7 @@ if(token){sessionStorage.setItem("ytdlp-gui-token",token);if(location.hash)histo
 let state=null,mode="video",filter="all",renderStamp="",polling=false,toastTimer,logText="";
 let entryMode="search",searchKind="videos",resultKind="videos",results=[],selection=new Set(),searching=false,adding=false,closed=false,clearing=false;
 let appUpdate=null,appUpdatePolling=false,appUpdateTimer=null,appUpdateAction="",appUpdateRequestError="";
+let authTesting=false,authRetrying=false,authOpening=false,authFeedback="",authIssueKey="";
 const activeStatuses=new Set(["queued","preparing","downloading","processing","retrying"]);
 const workingStatuses=new Set(["preparing","downloading","processing","retrying"]);
 const statusNames={queued:"Queued",preparing:"Preparing",downloading:"Downloading",processing:"Finishing",retrying:"Retrying",paused:"Paused",failed:"Needs attention",completed:"Completed",cancelled:"Cancelled"};
@@ -43,6 +44,18 @@ function duration(n){n=Number(n);if(!Number.isFinite(n)||n<=0)return "";if(n<60)
 function source(url){try{return new URL(url).hostname.replace(/^www\./,"");}catch{return url;}}
 function basename(path){return String(path||"").replace(/[\\/]+$/,"").split(/[\\/]/).pop()||path;}
 function jobAction(id,action,label,name,danger=false){return `<button class="job-action${danger?" danger":""}" data-action="${esc(action)}" data-id="${esc(id)}" aria-label="${esc(label)}">${icon(name)}<span>${esc(label)}</span></button>`;}
+function compactMessage(value,fallback="",limit=220){
+  const message=String(value||fallback).replace(/https?:\/\/[^\s<>]+/g,"").replace(/\s+/g," ").replace(/^ERROR:\s*/i,"").trim();
+  return message.length>limit?message.slice(0,limit-1).trimEnd()+"…":message||fallback;
+}
+function isAuthBlocked(job){return job.status==="failed"&&(job.auth_blocked===true||job.error_kind==="authentication");}
+function authBlockedCount(){return (state?.jobs||[]).filter(isAuthBlocked).length;}
+function authJobMessage(){
+  const kind=state?.auth_issue?.kind;
+  if(kind==="rate_limit")return "YouTube is limiting requests. The queue is paused.";
+  if(kind==="browser_cookies")return "The selected browser login could not be read. Check Preferences and test access.";
+  return "YouTube requires sign-in or verification. The queue is paused.";
+}
 function renderJob(job){
   const status=job.status,id=job.id,progress=Number.isFinite(Number(job.progress))&&job.progress!==null?Math.max(0,Math.min(100,Number(job.progress))):null;
   let parts=[job.mode==="audio"?"MP3 audio":job.quality==="2160-h264"?"4K UHD · H.264 MP4":job.quality==="best"?"Best available":`Up to ${job.quality}p`];
@@ -55,17 +68,22 @@ function renderJob(job){
   else if(status==="preparing")parts.push("Finding a downloadable format");
   else if(status==="paused")parts.push("Partial files kept");
   else if(status==="queued")parts.push("Waiting its turn");
+  const authBlocked=isAuthBlocked(job);
   let actions="";
   if(["queued","preparing","downloading","retrying"].includes(status))actions+=jobAction(id,"pause","Pause","pause");
   if(status==="paused")actions+=jobAction(id,"retry","Resume","play");
-  if(status==="failed"||status==="cancelled")actions+=jobAction(id,"retry","Retry","refresh");
+  if(authBlocked)actions+=jobAction(id,"auth-settings","Use browser login","settings");
+  else if(status==="failed"||status==="cancelled")actions+=jobAction(id,"retry","Retry","refresh");
   if(status==="completed")actions+=jobAction(id,"reveal","Show file","folder");
   actions+=jobAction(id,"log","Details","log");
   if(activeStatuses.has(status)||status==="paused")actions+=jobAction(id,"cancel","Cancel","close",true);
   const showProgress=workingStatuses.has(status)||status==="paused"||status==="completed";
   let fallback=source(job.url);try{fallback=basename(new URL(job.url).pathname)||fallback;}catch{}
   const fileTitle=job.title||fallback;
-  return `<article class="job-card ${esc(status)}" data-job="${esc(id)}"><div class="job-icon">${icon(status==="completed"?"check":job.mode==="audio"?"music":"video")}</div><div class="job-content"><div class="job-head"><div style="min-width:0"><h3 class="job-title">${esc(fileTitle)}</h3><p class="job-source" title="${esc(job.url)}">${esc(source(job.url))}${job.title?` &nbsp;·&nbsp; ${esc(job.url)}`:""}</p></div><span class="status-badge ${esc(status)}">${status==="downloading"&&progress!==null?`${Math.floor(progress)}%`:esc(statusNames[status]||status)}</span></div>${showProgress?`<div class="progress-track" role="progressbar" aria-label="Download progress"${progress!==null?` aria-valuenow="${Math.floor(progress)}" aria-valuemin="0" aria-valuemax="100"`:""}><div class="progress-fill${progress===null&&workingStatuses.has(status)?" indeterminate":""}" style="width:${status==="completed"?100:progress??0}%"></div></div>`:""}${status==="failed"?`<div class="job-error">${esc(job.error||"This download could not be completed.")}${job.recovery?`<span class="job-recovery">${esc(job.recovery)}</span>`:""}</div>`:""}<div class="job-bottom"><div class="job-meta">${parts.filter(Boolean).map(esc).join('<span class="sep">·</span>')}</div><div class="job-actions">${actions}</div></div></div></article>`;
+  const statusLabel=authBlocked?(state?.auth_issue?.kind==="rate_limit"?"Rate limited":state?.auth_issue?.kind==="browser_cookies"?"Browser login needed":"Sign-in needed"):statusNames[status]||status;
+  const error=authBlocked?authJobMessage():compactMessage(job.error,"This download could not be completed.");
+  const recovery=authBlocked?"Use the recovery controls above the queue, then retry the affected downloads.":compactMessage(job.recovery,"",180);
+  return `<article class="job-card ${esc(status)}" data-job="${esc(id)}"><div class="job-icon">${icon(status==="completed"?"check":job.mode==="audio"?"music":"video")}</div><div class="job-content"><div class="job-head"><div style="min-width:0"><h3 class="job-title">${esc(fileTitle)}</h3><p class="job-source" title="${esc(job.url)}">${esc(source(job.url))}${job.title?` &nbsp;·&nbsp; ${esc(job.url)}`:""}</p></div><span class="status-badge ${esc(status)}">${status==="downloading"&&progress!==null?`${Math.floor(progress)}%`:esc(statusLabel)}</span></div>${showProgress?`<div class="progress-track" role="progressbar" aria-label="Download progress"${progress!==null?` aria-valuenow="${Math.floor(progress)}" aria-valuemin="0" aria-valuemax="100"`:""}><div class="progress-fill${progress===null&&workingStatuses.has(status)?" indeterminate":""}" style="width:${status==="completed"?100:progress??0}%"></div></div>`:""}${status==="failed"?`<div class="job-error">${esc(error)}${recovery?`<span class="job-recovery">${esc(recovery)}</span>`:""}<span class="error-details-hint">Full error in Details.</span></div>`:""}<div class="job-bottom"><div class="job-meta">${parts.filter(Boolean).map(esc).join('<span class="sep">·</span>')}</div><div class="job-actions">${actions}</div></div></div></article>`;
 }
 function render(){
   if(!state)return;
@@ -73,10 +91,10 @@ function render(){
   const jobs=state.jobs||[],counts={all:jobs.length,active:jobs.filter(j=>activeStatuses.has(j.status)).length,completed:jobs.filter(j=>j.status==="completed").length,attention:jobs.filter(j=>j.status==="failed"||j.status==="paused").length};
   Object.keys(counts).forEach(key=>$("count-"+key).textContent=counts[key]);
   $("total-count").textContent=`${jobs.length} item${jobs.length===1?"":"s"}`;
-  $("clear-queue").disabled=clearing||adding||jobs.length===0;$("clear-queue").textContent=clearing?"Clearing…":"Clear queue";$("pause-queue").disabled=clearing;
+  $("clear-queue").disabled=clearing||adding||jobs.length===0;$("clear-queue").textContent=clearing?"Clearing…":"Clear queue";$("pause-queue").disabled=clearing||!!(state.paused&&state.auth_issue);
   $("pause-label").textContent=state.paused?"Resume queue":"Pause queue";
   $("pause-queue").innerHTML=`<span id="pause-label">${state.paused?"Resume queue":"Pause queue"}</span>`;
-  $("pause-queue").title=state.paused?"Resume the queue":"Pause the queue";
+  $("pause-queue").title=state.paused&&state.auth_issue?"Resolve YouTube access, then use Retry affected downloads.":state.paused?"Resume the queue":"Pause the queue";
   $("queue-state").className=`queue-state${state.paused?" paused":""}`;
   $("queue-state").textContent=state.paused?"Queue paused":jobs.some(j=>workingStatuses.has(j.status))?"Downloading…":"Queue ready";
   const folder=state.settings?.output_dir||"";$("destination-label").textContent=folder?`Saving to ${basename(folder)}`:"Choose download folder";$("destination").title=folder;
@@ -87,6 +105,7 @@ function render(){
   const empty={all:["No downloads yet","Search or paste links to add videos."],active:["No active downloads","Queued and running downloads appear here."],completed:["No completed downloads","Saved files appear here."],attention:["Nothing needs attention","Paused or failed downloads appear here."]}[filter];
   $("empty-title").textContent=empty[0];$("empty-description").textContent=empty[1];
   renderHealth();
+  renderAuth();
   if(state.app_update){appUpdate=state.app_update;renderAppUpdate();}
 }
 function renderHealth(){
@@ -106,12 +125,14 @@ function renderHealth(){
 }
 async function refresh(){if(polling||closed)return;polling=true;try{state=await api("/state");if(closed)return;$("connection-banner").classList.add("hidden");render();}catch(error){$("connection-banner").classList.remove("hidden");if(!token)$("connection-banner").textContent="This tab is missing its local access key. Reopen youtube download gui using its launcher.";}finally{polling=false;}}
 async function poll(){if(closed)return;await refresh();if(!closed)setTimeout(poll,1200);}
-function openSettings(){if(!state){toast("Waiting for the app to connect.",true);return;}$("output-dir").value=state.settings.output_dir;$("browser-login").value=state.settings.browser||"none";$("max-attempts").value=state.settings.max_attempts||3;$("settings-error").classList.add("hidden");$("settings-dialog").showModal();}
+function openSettings(focusBrowser=false){if(!state){toast("Waiting for the app to connect.",true);return;}$("output-dir").value=state.settings.output_dir;$("browser-login").value=state.settings.browser||"none";$("browser-profile").value=state.settings.browser_profile||"";syncBrowserProfile();$("max-attempts").value=state.settings.max_attempts||3;$("settings-error").classList.add("hidden");$("settings-dialog").showModal();if(focusBrowser===true)$("browser-login").focus();}
+function syncBrowserProfile(){$("browser-profile").disabled=$("browser-login").value==="none";}
+$("browser-login").addEventListener("change",syncBrowserProfile);
 function openHealth(){renderHealth();$("health-dialog").showModal();}
 $("nav-settings").addEventListener("click",openSettings);$("destination").addEventListener("click",openSettings);
 ["nav-diagnostics","check-health"].forEach(id=>$(id).addEventListener("click",openHealth));
 document.querySelectorAll(".close-dialog").forEach(button=>button.addEventListener("click",()=>button.closest("dialog").close()));
-document.querySelectorAll("dialog").forEach(dialog=>dialog.addEventListener("click",e=>{if(e.target===dialog){if(dialog.id==="clear-queue-dialog"&&clearing)return;const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}}));
+document.querySelectorAll("dialog").forEach(dialog=>dialog.addEventListener("click",e=>{if(e.target===dialog){if((dialog.id==="clear-queue-dialog"&&clearing)||(dialog.id==="auth-retry-dialog"&&authRetrying))return;const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}}));
 document.querySelectorAll("[data-mode]").forEach(button=>button.addEventListener("click",()=>{mode=button.dataset.mode;document.querySelectorAll("[data-mode]").forEach(el=>{el.classList.toggle("active",el===button);el.setAttribute("aria-pressed",String(el===button));});$("quality").disabled=mode==="audio";syncQualityHelp();}));
 document.querySelectorAll("[data-filter]").forEach(button=>button.addEventListener("click",()=>{filter=button.dataset.filter;document.querySelectorAll("[data-filter]").forEach(el=>{el.classList.toggle("active",el===button);el.setAttribute("aria-pressed",String(el===button));});render();}));
 function syncAddButton(){
@@ -177,11 +198,11 @@ $("download-form").addEventListener("submit",async e=>{
   }catch(error){$("form-error").textContent=error.message;$("form-error").classList.remove("hidden");}
   finally{adding=false;syncAddButton();}
 });
-$("settings-form").addEventListener("submit",async e=>{e.preventDefault();$("settings-error").classList.add("hidden");$("save-settings").disabled=true;try{await api("/settings",{output_dir:$("output-dir").value.trim(),browser:$("browser-login").value,max_attempts:Number($("max-attempts").value)});$("settings-dialog").close();toast("Preferences saved.");await refresh();}catch(error){$("settings-error").textContent=error.message;$("settings-error").classList.remove("hidden");}finally{$("save-settings").disabled=false;}});
+$("settings-form").addEventListener("submit",async e=>{e.preventDefault();$("settings-error").classList.add("hidden");$("save-settings").disabled=true;try{await api("/settings",{output_dir:$("output-dir").value.trim(),browser:$("browser-login").value,browser_profile:$("browser-profile").value.trim(),max_attempts:Number($("max-attempts").value)});$("settings-dialog").close();toast("Preferences saved.");await refresh();}catch(error){$("settings-error").textContent=error.message;$("settings-error").classList.remove("hidden");}finally{$("save-settings").disabled=false;}});
 $("browse-folder").addEventListener("click",async()=>{$("browse-folder").disabled=true;try{const result=await api("/folder-picker",{});if(result.path)$("output-dir").value=result.path;}catch(error){toast(error.message,true);}finally{$("browse-folder").disabled=false;}});
 $("open-folder").addEventListener("click",async()=>{try{await api("/open-folder",{});}catch(error){toast(error.message,true);}});
-$("pause-queue").addEventListener("click",async()=>{if(!state)return;try{await api(`/queue/${state.paused?"resume":"pause"}`,{});await refresh();}catch(error){toast(error.message,true);}});
-$("job-list").addEventListener("click",async e=>{const button=e.target.closest("[data-action]");if(!button||clearing)return;const {id,action}=button.dataset;if(action==="log"){const job=state.jobs.find(j=>j.id===id);$("log-title").textContent=job?.title||"Download log";$("log-content").textContent="Loading log…";$("log-recovery").textContent=job?.recovery||"";$("log-recovery").classList.toggle("hidden",!job?.recovery);$("log-dialog").showModal();try{const result=await api(`/jobs/${encodeURIComponent(id)}/log`);logText=result.log||"No log output yet. The job may still be waiting in the queue.";$("log-content").textContent=logText;}catch(error){logText=error.message;$("log-content").textContent=logText;}return;}button.disabled=true;try{await api(`/jobs/${encodeURIComponent(id)}/${action}`,{});await refresh();}catch(error){toast(error.message,true);button.disabled=false;}});
+$("pause-queue").addEventListener("click",async()=>{if(!state)return;if(state.paused&&state.auth_issue){toast("Resolve YouTube access, then use Retry affected downloads.",true);return;}try{await api(`/queue/${state.paused?"resume":"pause"}`,{});await refresh();}catch(error){toast(error.message,true);}});
+$("job-list").addEventListener("click",async e=>{const button=e.target.closest("[data-action]");if(!button||clearing)return;const {id,action}=button.dataset;if(action==="auth-settings"){openSettings(true);return;}if(action==="log"){const job=state.jobs.find(j=>j.id===id);$("log-title").textContent=job?.title||"Download log";$("log-content").textContent="Loading log…";$("log-recovery").textContent=job?.recovery||"";$("log-recovery").classList.toggle("hidden",!job?.recovery);$("log-dialog").showModal();try{const result=await api(`/jobs/${encodeURIComponent(id)}/log`);logText=result.log||"No log output yet. The job may still be waiting in the queue.";$("log-content").textContent=logText;}catch(error){logText=error.message;$("log-content").textContent=logText;}return;}button.disabled=true;try{await api(`/jobs/${encodeURIComponent(id)}/${action}`,{});await refresh();}catch(error){toast(error.message,true);button.disabled=false;}});
 $("install-runtime").addEventListener("click",async()=>{$("install-runtime").disabled=true;try{await api("/runtime-install",{});toast("Deno runtime installation started.");await refresh();}catch(error){toast(error.message,true);$("install-runtime").disabled=false;}});
 $("update-engine").addEventListener("click",async()=>{$("update-engine").disabled=true;try{await api("/update",{});toast("Engine update started.");await refresh();}catch(error){toast(error.message,true);$("update-engine").disabled=false;}});
 async function copy(text,done){try{await navigator.clipboard.writeText(text);toast(done);}catch{toast("Clipboard access was denied. Select the text to copy it manually.",true);}}
@@ -247,5 +268,44 @@ $("install-app-update").addEventListener("click",async()=>{
 });
 $("finish-app-update").addEventListener("click",()=>$("quit-app").click());
 syncQualityHelp();
+
+
+function renderAuth(){
+  const issue=state?.auth_issue;$("auth-banner").classList.toggle("hidden",!issue);
+  if(!issue){authFeedback="";authIssueKey="";return;}
+  const key=String(issue.kind||"")+":"+String(issue.url||"");if(key!==authIssueKey){authFeedback="";authIssueKey=key;}
+  $("auth-title").textContent=issue.title||"YouTube access needs attention";
+  $("auth-message").textContent=compactMessage(issue.message,"The queue is paused so more downloads do not fail.",420);
+  $("auth-instructions").textContent=issue.kind==="rate_limit"?"Wait for YouTube’s request limit to clear, then test access. You can also choose a signed-in browser in Preferences if YouTube asks you to sign in.":"Choose the browser you use for YouTube in Preferences and sign in there. Open the video, complete any checks, then test access before retrying.";
+  const busy=authTesting||authRetrying||clearing;
+  $("auth-test").disabled=busy;$("auth-test").textContent=authTesting?"Testing access…":"Test YouTube access";
+  $("auth-open-video").disabled=authOpening||authRetrying||clearing||!issue.url;
+  $("auth-settings").disabled=authRetrying||clearing;
+  const count=authBlockedCount();$("auth-retry").textContent=authRetrying?"Retrying…":`Retry affected downloads${count?` (${count})`:""}`;
+  $("auth-retry").disabled=busy||issue.can_retry===false;
+  $("auth-feedback").textContent=authFeedback;$("auth-feedback").classList.toggle("hidden",!authFeedback);
+}
+$("auth-settings").addEventListener("click",()=>openSettings(true));
+$("auth-open-video").addEventListener("click",async()=>{if(authOpening||!state?.auth_issue?.url)return;authOpening=true;renderAuth();try{await api("/auth/open-video",{});}catch(error){authFeedback=compactMessage(error.message,"The video could not be opened.");}finally{authOpening=false;renderAuth();}});
+$("auth-test").addEventListener("click",async()=>{
+  if(authTesting||authRetrying||!state?.auth_issue)return;authTesting=true;authFeedback="Testing YouTube access without downloading a file…";renderAuth();
+  try{const result=await api("/auth/test",{});authFeedback=compactMessage(result.message,result.ok?"YouTube access passed. Retry the affected downloads when you are ready.":"YouTube access is still blocked. Sign in and complete any verification in your selected browser, then test again.",420);await refresh();}
+  catch(error){authFeedback=compactMessage(error.message,"The access test could not be completed.",420);}
+  finally{authTesting=false;renderAuth();}
+});
+$("auth-retry").addEventListener("click",()=>{
+  if(authRetrying||authTesting||!state?.auth_issue||state.auth_issue.can_retry===false)return;
+  $("auth-retry-description").textContent=state.auth_issue.kind==="rate_limit"?"Wait for YouTube’s request limit to clear and test access before retrying. YouTube may still limit requests.":"Sign into YouTube in the browser selected in Preferences, open the video, and complete any verification first. Test access before retrying.";
+  const count=authBlockedCount();$("auth-retry-count").textContent=`${count?`${count} affected download${count===1?"":"s"} will be retried.`:"Only downloads blocked by YouTube access will be retried."} The queue will resume. Completed downloads and partial files are kept.`;
+  $("auth-retry-error").classList.add("hidden");$("auth-retry-dialog").showModal();
+});
+$("auth-retry-cancel").addEventListener("click",()=>{if(!authRetrying)$("auth-retry-dialog").close();});
+$("auth-retry-dialog").addEventListener("cancel",e=>{if(authRetrying)e.preventDefault();});
+$("auth-retry-confirm").addEventListener("click",async()=>{
+  if(authRetrying)return;authRetrying=true;$("auth-retry-confirm").disabled=true;$("auth-retry-cancel").disabled=true;$("auth-retry-close").disabled=true;$("auth-retry-error").classList.add("hidden");renderAuth();
+  try{const result=await api("/auth/retry",{resume:true});$("auth-retry-dialog").close();const count=Number(result.requeued)||0;toast(`${count} affected download${count===1?"":"s"} queued again. The queue has resumed.`);authFeedback="";await refresh();}
+  catch(error){$("auth-retry-error").textContent=compactMessage(error.message,"The affected downloads could not be retried.",420);$("auth-retry-error").classList.remove("hidden");}
+  finally{authRetrying=false;$("auth-retry-confirm").disabled=false;$("auth-retry-cancel").disabled=false;$("auth-retry-close").disabled=false;renderAuth();}
+});
 
 poll();

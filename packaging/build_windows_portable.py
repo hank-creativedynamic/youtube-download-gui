@@ -199,6 +199,8 @@ def build(assets: Path, output: Path, zig: str, cache: Path) -> dict:
             "Keep the app, bin, and python folders beside the executable.\n"
             "Settings and queue: %LOCALAPPDATA%\\youtube download gui\n"
             "Your default browser displays the local interface. Internet access is required to search and download.\n"
+            "If YouTube asks you to sign in, open Preferences > Use a browser login and choose the browser where you use YouTube; Brave is supported.\n"
+            "Sign in and complete any YouTube verification in that browser, then use Test YouTube access and Retry affected downloads in the app.\n"
             "Windows 10/11 x64. This build was assembled on macOS and requires verification on Windows.\n"
             "Read component-manifest.json and licenses for bundled component provenance.\n", encoding="utf-8")
         build_launcher(zig, bundle / (APP_NAME + ".exe"), cache.resolve())

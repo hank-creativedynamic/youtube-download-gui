@@ -104,7 +104,7 @@ def sanitized_child_env(environ=None, frozen=None):
 
 
 ACTIVE = {'preparing', 'downloading', 'processing', 'retrying'}
-BROWSERS = {'none', 'chrome', 'firefox', 'safari', 'edge'}
+BROWSERS = {'none', 'brave', 'chrome', 'firefox', 'safari', 'edge'}
 MODES = {'video', 'audio'}
 QUALITIES = {'best', '1080', '720', '480', '2160-h264'}
 PLAYLIST_LIMIT = 500
@@ -148,7 +148,7 @@ def classify_error(text):
         return 'disk', 'Free disk space, then retry. Partial files are kept.', False
     if any(x in s for x in ('permission denied', 'access is denied', 'read-only file system')):
         return 'permission', 'Make this download folder writable, or choose a new destination in Settings and add the link again.', False
-    if any(x in s for x in ('sign in', 'login required', 'cookies', 'age-restricted', 'private video', 'authentication', 'confirm you', 'members-only')):
+    if any(x in s for x in ('sign in', 'login required', 'cookies', 'age-restricted', 'private video', 'video is private', 'authentication', 'confirm you', 'members-only')):
         return 'authentication', 'If you have access, sign in in your browser and opt in to that browser in Settings, then retry.', False
     if any(x in s for x in ('drm', 'geo restricted', 'not available in your country', 'copyright', 'video unavailable', 'video has been removed', 'video is unavailable', 'has been deleted', 'unsupported url', 'does not exist')):
         return 'unavailable', 'Check the link and access in your browser. Removed, restricted, unsupported, or DRM-protected media may not be downloadable.', False
@@ -159,6 +159,32 @@ def classify_error(text):
     if '403' in s or 'forbidden' in s:
         return 'blocked', 'The site refused access. Update the engine, check the link in your browser, then retry; use browser login only if needed.', False
     return 'unknown', 'Open the download log for details. Check the source link and Engine status, then retry.', False
+
+
+def auth_issue_from_error(text, url):
+    s = str(text).lower().replace('\u2019', "'").replace('\u2018', "'")
+    host = (urllib.parse.urlsplit(url).hostname or '').lower()
+    youtube = host == 'youtu.be' or host == 'youtube.com' or host.endswith('.youtube.com')
+    if youtube and ('not a bot' in s or 'confirm you\'re not' in s or 'confirm you are not' in s):
+        return {'kind': 'youtube_login', 'title': 'YouTube sign-in needed',
+                'message': 'YouTube asked for a sign-in check. Sign in and play this video in your browser, choose that browser in Preferences, then test access. The queue is paused to prevent more failures.', 'url': url, 'can_retry': False}
+    if youtube and ('http error 429' in s or 'too many requests' in s or "this content isn't available, try again later" in s or 'rate limit' in s):
+        return {'kind': 'rate_limit', 'title': 'YouTube needs a break',
+                'message': 'YouTube has temporarily limited requests. Keep the queue paused, wait, then test access before retrying. Downloads are spaced out to reduce repeated failures.', 'url': url, 'can_retry': False}
+    cookie_failure = any(phrase in s for phrase in ('failed to decrypt', 'could not decrypt', 'unable to extract browser cookies', 'failed to extract cookies', 'could not copy chrome cookie database', 'could not copy brave cookie database', 'could not find brave cookies database', 'could not find chrome cookies database', 'cookie database is locked', 'cookies database is locked', 'keychain access denied'))
+    cookie_failure = cookie_failure or ('cookie' in s and any(p in s for p in ('could not copy', 'could not find', 'permission denied', 'keychain', 'dpapi')))
+    if cookie_failure:
+        return {'kind': 'browser_cookies', 'title': 'Browser login could not be read',
+                'message': 'The selected browser login could not be read. Check the browser/profile and any system permission prompt. If the cookie database is locked, fully quit that browser before testing again. Firefox is another supported option.', 'url': url, 'can_retry': False}
+    return None
+
+
+def job_auth_issue(job):
+    error = job.get('error') or ''
+    issue = auth_issue_from_error(error, job['url'])
+    if issue is None and not job.get('auth_recovered') and (not error.strip() or classify_error(error)[0] == 'unknown'):
+        issue = auth_issue_from_error('\n'.join(job.get('logs', [])[-30:]), job['url'])
+    return issue
 
 
 def engine_prefix():
@@ -200,6 +226,17 @@ def javascript_runtime():
     return {'ok': False, 'name': 'Deno 2.3+ or Node.js 22+', 'path': None}
 
 
+def ensure_browser_access(settings):
+    if sys.platform == 'darwin' and settings.get('browser') == 'brave':
+        brave_root = Path.home() / 'Library' / 'Application Support' / 'BraveSoftware' / 'Brave-Browser'
+        if brave_root.is_dir():
+            try:
+                # Detect macOS privacy denial without opening a cookie database.
+                next(brave_root.iterdir(), None)
+            except PermissionError as exc:
+                raise ValueError('Unable to extract browser cookies: macOS denied access to Brave\'s profile. Allow browser-data access for youtube download gui in macOS Privacy & Security, then reopen the app and test access again.') from exc
+
+
 def common_command(settings, engine=None):
     cmd = list(engine if engine is not None else engine_prefix())
     if not cmd:
@@ -212,13 +249,17 @@ def common_command(settings, engine=None):
     if browser != 'none':
         if browser not in BROWSERS:
             raise ValueError('Unsupported browser.')
-        cmd += ['--cookies-from-browser', browser]
+        profile = settings.get('browser_profile', '').strip()
+        if profile and (len(profile) > 80 or not re.fullmatch(r'[\w .-]+', profile)):
+            raise ValueError('Use a profile name such as Default or Profile 1, without a path.')
+        cmd += ['--cookies-from-browser', browser + (':' + profile if profile else '')]
     return cmd
 
 
 def build_command(job, settings, engine=None):
     cmd = common_command(settings, engine)
     cmd += ['--no-playlist', '--no-simulate', '--newline', '--progress', '--progress-delta', '0.5',
+            '--sleep-requests', '1', '--sleep-interval', '5', '--max-sleep-interval', '10',
             '--continue', '--part', '--no-overwrites', '--abort-on-error', '--abort-on-unavailable-fragments',
             '--retries', '3', '--fragment-retries', '3', '--extractor-retries', '2', '--file-access-retries', '2',
             '--retry-sleep', 'http:exp=1:8', '--retry-sleep', 'fragment:exp=1:8',
@@ -296,6 +337,7 @@ def run_listing(target, settings, timeout=90, limit=10):
 
 
 def _run_listing(target, settings, timeout=90, limit=10):
+    ensure_browser_access(settings)
     cmd = common_command(settings) + ['--flat-playlist', '--dump-single-json', '--skip-download', '--no-warnings',
             '--playlist-end', str(limit), '--extractor-retries', '2', '--retries', '2', '--', target]
     try:
@@ -384,8 +426,11 @@ class Manager:
         self.state_path = self.data_dir / 'state.json'
         self.lock = threading.RLock()
         self.jobs = []
-        self.settings = {'output_dir': str(Path(default_output).resolve()), 'browser': 'none', 'max_attempts': 3}
+        self.settings = {'output_dir': str(Path(default_output).resolve()), 'browser': 'none', 'browser_profile': '', 'max_attempts': 3}
         self.paused = False
+        self.auth_issue = None
+        self._auth_verified = False
+        self._auth_testing = False
         self.state_warning = None
         self.health_cache = None
         self.health_time = 0
@@ -402,6 +447,11 @@ class Manager:
         self._closed = threading.Event()
         self._wake = threading.Event()
         self._load()
+        if self.auth_issue:
+            try:
+                self._save()
+            except OSError:
+                self.state_warning = 'Queue recovery could not be saved. Check disk space and permissions.'
         self.worker = None
         if start_worker:
             self.worker = threading.Thread(target=self._loop, name='download-queue', daemon=True)
@@ -427,15 +477,24 @@ class Manager:
                 validate_url(job['url'])
                 if job['status'] in ACTIVE:
                     job.update(status='paused', error=None, recovery='Interrupted download recovered. Resume to continue from partial files.')
+                issue = job_auth_issue(job) if job['status'] == 'failed' else None
+                if issue:
+                    job.update(auth_blocked=True, error_kind=issue['kind'])
+                    self.auth_issue = issue
+            saved_issue = data.get('auth_issue')
+            if self.auth_issue is None and isinstance(saved_issue, dict) and saved_issue.get('kind') in {'youtube_login', 'rate_limit', 'browser_cookies'}:
+                self.auth_issue = dict(saved_issue, can_retry=False)
+            if self.auth_issue:
+                self.paused = True
         except (OSError, ValueError, KeyError, TypeError) as exc:
             backup = self.data_dir / f'state.corrupt-{time.time_ns()}.json'
             shutil.copy2(self.state_path, backup)
             self.jobs = []
-            self.settings = {'output_dir': str(default_download_dir()), 'browser': 'none', 'max_attempts': 3}
+            self.settings = {'output_dir': str(default_download_dir()), 'browser': 'none', 'browser_profile': '', 'max_attempts': 3}
             self.state_warning = f'Queue state was unreadable. A copy was preserved at {backup}. ({exc})'
 
     def _save(self):
-        payload = {'version': 1, 'jobs': self.jobs, 'settings': self.settings, 'paused': self.paused}
+        payload = {'version': 1, 'jobs': self.jobs, 'settings': self.settings, 'paused': self.paused, 'auth_issue': dict(self.auth_issue, can_retry=False) if self.auth_issue else None}
         fd, name = tempfile.mkstemp(prefix='.state-', dir=self.data_dir)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as handle:
@@ -477,7 +536,7 @@ class Manager:
         health = self.health()
         with self.lock:
             return {'jobs': copy.deepcopy(self.jobs), 'settings': dict(self.settings), 'health': health,
-                    'paused': self.paused, 'warning': self.state_warning, 'clearing': self._clearing}
+                    'paused': self.paused, 'warning': self.state_warning, 'clearing': self._clearing, 'auth_issue': copy.deepcopy(self.auth_issue)}
 
     def set_settings(self, values):
         with self.lock:
@@ -487,6 +546,13 @@ class Manager:
             setting.update(values)
             if setting['browser'] not in BROWSERS:
                 raise ValueError('Choose a supported browser.')
+            profile = setting.get('browser_profile', '')
+            if not isinstance(profile, str) or len(profile) > 80 or (profile and not re.fullmatch(r'[\w .-]+', profile)):
+                raise ValueError('Use a browser profile name such as Default or Profile 1, without a path.')
+            if setting['browser'] != self.settings['browser'] or profile != self.settings.get('browser_profile', ''):
+                self._auth_verified = False
+                if self.auth_issue:
+                    self.auth_issue['can_retry'] = False
             if type(setting['max_attempts']) is not int or not 1 <= setting['max_attempts'] <= 5:
                 raise ValueError('Attempts must be a whole number from 1 to 5.')
             folder = setting['output_dir']
@@ -573,6 +639,8 @@ class Manager:
                 if process:
                     terminate_process(process)
             elif action in ('retry', 'resume'):
+                if job.get('auth_blocked') and self.auth_issue:
+                    raise ValueError('Use Test YouTube access, then Retry affected downloads to recover the paused queue.')
                 if ident in self._processes or self._running_id == ident:
                     raise ValueError('The previous download is still stopping. Try again in a moment.')
                 if job['status'] not in ('failed', 'paused', 'cancelled'):
@@ -589,6 +657,8 @@ class Manager:
         with self.lock:
             if self._clearing:
                 raise ValueError('The queue is being cleared. Wait for it to finish.')
+            if not paused and self.auth_issue:
+                raise ValueError('YouTube access needs attention. Test access, then retry the affected downloads before resuming.')
             self.paused = paused
             self._save()
             self._wake.set()
@@ -628,12 +698,16 @@ class Manager:
             with self.lock:
                 count = len(self.jobs)
                 previous = self.jobs
+                previous_auth = self.auth_issue
                 self.jobs = []
+                self.auth_issue = None
+                self._auth_verified = False
                 self.paused = was_paused
                 try:
                     self._save()
                 except Exception:
                     self.jobs = previous
+                    self.auth_issue = previous_auth
                     raise
                 self._stop_flags.clear()
                 return {'cleared': count}
@@ -651,7 +725,7 @@ class Manager:
         while not self._closed.is_set():
             ident = None
             with self.lock:
-                if not self.paused and not self.updating and not self.installing_runtime and not self._clearing:
+                if not self.paused and not self.updating and not self.installing_runtime and not self._clearing and not self._auth_testing:
                     ident = next((j['id'] for j in self.jobs if j['status'] == 'queued'), None)
             if ident:
                 try:
@@ -664,7 +738,7 @@ class Manager:
                         if ident in self._stop_flags:
                             job.update(status=self._stop_flags[ident], speed=None, eta=None)
                         else:
-                            job.update(status='failed', error=clean_log(str(exc)), recovery=classify_error(str(exc))[1])
+                            self._record_failure(job, clean_log(str(exc)))
                         try:
                             self._save()
                         except OSError:
@@ -675,7 +749,7 @@ class Manager:
 
     def _run_job(self, ident):
         with self.lock:
-            if self.updating or self.installing_runtime or self._clearing or not any(j['id'] == ident for j in self.jobs):
+            if self.updating or self.installing_runtime or self._clearing or self._auth_testing or not any(j['id'] == ident for j in self.jobs):
                 return
             self._running_id = ident
         try:
@@ -701,6 +775,7 @@ class Manager:
                 raise ValueError('yt-dlp is missing or cannot run. Open Engine status and update the engine.')
             if not health['ffmpeg']['ok']:
                 raise ValueError('FFmpeg and ffprobe are required. Install them and reopen youtube download gui, then retry.')
+            ensure_browser_access(settings)
             Path(job['output_dir']).mkdir(parents=True, exist_ok=True)
             if shutil.disk_usage(job['output_dir']).free < 64 * 1024 * 1024:
                 raise OSError('Not enough space: less than 64 MB free in the destination.')
@@ -811,8 +886,8 @@ class Manager:
                 error = error or ('Download stalled without output. Partial files were kept.' if stalled else '\n'.join(job['logs'][-12:]) or f'Engine exited with code {returncode}.')
                 _, recovery, retryable = classify_error(error)
                 job.update(error=error, recovery=recovery, speed=None, eta=None)
-                if not retryable or attempt >= settings['max_attempts']:
-                    job['status'] = 'failed'
+                if auth_issue_from_error(error, job['url']) or not retryable or attempt >= settings['max_attempts']:
+                    self._record_failure(job, error, recovery)
                     self._save()
                     return
                 job['status'] = 'retrying'
@@ -823,6 +898,89 @@ class Manager:
             while time.monotonic() < deadline:
                 if self._closed.wait(0.2) or ident in self._stop_flags:
                     return
+
+    def _record_failure(self, job, error, recovery=None):
+        kind, suggested, _ = classify_error(error)
+        job.update(status='failed', error=error, recovery=recovery or suggested, error_kind=kind)
+        issue = auth_issue_from_error(error, job['url'])
+        if issue:
+            job.update(auth_blocked=True, auth_recovered=False, error_kind=issue['kind'], recovery=issue['message'])
+            self.auth_issue = issue
+            self.paused = True
+            self._auth_verified = False
+
+    def test_auth(self, url=None):
+        with self.lock:
+            if self._auth_testing or self._running_id or self._processes or self._clearing or self.updating or self.installing_runtime:
+                raise ValueError('Wait for active downloads or setup tasks to stop before testing access.')
+            if not url:
+                url = self.auth_issue.get('url') if self.auth_issue else None
+            if not url:
+                raise ValueError('Choose a video to test first.')
+            url = validate_url(url)
+            settings = dict(self.settings)
+            if settings.get('browser', 'none') == 'none' and self.auth_issue and self.auth_issue['kind'] in {'youtube_login', 'browser_cookies'}:
+                raise ValueError('Choose your signed-in browser in Preferences first. No browser login was read.')
+            self._auth_testing = True
+            self._auth_verified = False
+            if self.auth_issue:
+                self.auth_issue['can_retry'] = False
+            epoch = self._queue_epoch
+        try:
+            ensure_browser_access(settings)
+            command = common_command(settings) + ['--simulate', '--no-playlist', '--dump-single-json', '--no-warnings', '--retries', '1', '--extractor-retries', '1', '--', url]
+            try:
+                process = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=100, env=ENV, creationflags=CREATE_FLAGS)
+                if process.returncode:
+                    issue = auth_issue_from_error(process.stderr, url)
+                    message = issue['message'] if issue else classify_error(process.stderr)[1]
+                    ok = False
+                else:
+                    metadata = json.loads(process.stdout)
+                    ok = isinstance(metadata, dict) and bool(metadata.get('id')) and bool(metadata.get('formats') or metadata.get('url'))
+                    message = 'YouTube access check passed. You can now retry the affected downloads.' if ok else 'The access check returned no downloadable formats. Check the video in your browser.'
+                    issue = None
+            except (subprocess.TimeoutExpired, ValueError):
+                ok, issue = False, None
+                message = 'The access check timed out or returned unreadable results. Check the video and any browser permission prompt, then try again.'
+            with self.lock:
+                unchanged = epoch == self._queue_epoch and settings.get('browser') == self.settings.get('browser') and settings.get('browser_profile', '') == self.settings.get('browser_profile', '')
+                if not unchanged:
+                    return {'ok': False, 'message': 'The queue or login setting changed during the test. Test access again.'}
+                self._auth_verified = ok
+                if ok:
+                    self._auth_verified_at = time.monotonic()
+                if issue:
+                    self.auth_issue = issue
+                    self.paused = True
+                if self.auth_issue:
+                    self.auth_issue['can_retry'] = ok
+                self._save()
+            # Full metadata (including signed URLs and headers) is deliberately discarded.
+            return {'ok': ok, 'message': message}
+        finally:
+            with self.lock:
+                self._auth_testing = False
+                self._wake.set()
+
+    def retry_auth_affected(self, resume=True):
+        with self.lock:
+            if self._running_id or self._processes or self._auth_testing or self._clearing:
+                raise ValueError('Wait for the current task to stop before recovering the queue.')
+            if not self._auth_verified or time.monotonic() - getattr(self, '_auth_verified_at', 0) > 600:
+                raise ValueError('Run Test YouTube access successfully before retrying these downloads.')
+            count = 0
+            for job in self.jobs:
+                issue = job_auth_issue(job) if job['status'] == 'failed' else None
+                if job['status'] == 'failed' and (job.get('auth_blocked') or issue):
+                    job.update(status='queued', attempt=0, error=None, recovery=None, auth_blocked=False, auth_recovered=True, error_kind=None, progress=None, speed=None, eta=None)
+                    count += 1
+            self.auth_issue = None
+            self._auth_verified = False
+            self.paused = not bool(resume)
+            self._save()
+            self._wake.set()
+            return {'requeued': count}
 
     def _convert_h264(self, ident, source):
         info = probe_media(source)
@@ -1122,6 +1280,17 @@ class Handler(BaseHTTPRequestHandler):
             path = urllib.parse.urlsplit(self.path).path
             if path == '/api/jobs':
                 self._json(manager.add_jobs(body.get('urls'), body.get('mode', 'video'), body.get('quality', 'best'), body.get('playlists') is True, body.get('titles')))
+            elif path == '/api/auth/test':
+                self._json(manager.test_auth(body.get('url')))
+            elif path == '/api/auth/retry':
+                self._json(manager.retry_auth_affected(body.get('resume') is True))
+            elif path == '/api/auth/open-video':
+                with manager.lock:
+                    url = manager.auth_issue.get('url') if manager.auth_issue else None
+                if not url:
+                    raise ValueError('No affected video is available to open.')
+                open_interface(validate_url(url))
+                self._json({'ok': True})
             elif path == '/api/queue/clear':
                 self._json(manager.clear_queue())
             elif path == '/api/app-update/check':
