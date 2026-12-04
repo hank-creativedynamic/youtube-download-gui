@@ -23,6 +23,8 @@ The Mac app is locally signed but is not Apple-notarized, so macOS may block its
 2. Select the results you want. Choose **Video** and a quality, or **MP3**.
 3. Click **Download selected**. Selected playlists expand into individual queue items after confirmation; each playlist is limited to its first 500 entries, with truncation reported.
 
+Playlist videos share a folder named after the playlist inside your download folder; unsupported filename characters are cleaned up.
+
 **Paste links** also accepts direct links from sites supported by yt-dlp. **Preferences** lets you change the download folder, retry limit, and optional browser login.
 
 Downloads can be paused, resumed, retried, or cancelled. **Details** shows the log and recovery guidance. **Clear queue** stops current downloads and removes all queue records after confirmation. Downloaded files and partial files stay on disk.

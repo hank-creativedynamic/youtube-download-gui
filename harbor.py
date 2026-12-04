@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import hmac
 import importlib.util
 import ipaddress
@@ -22,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -258,13 +260,18 @@ def common_command(settings, engine=None):
 
 def build_command(job, settings, engine=None):
     cmd = common_command(settings, engine)
+    output_template = '%(title).110B [%(id)s].%(ext)s'
+    if job.get('playlist_url'):
+        # Shared folders must not mistake an earlier quality preset for this job.
+        preset = 'audio-mp3' if job['mode'] == 'audio' else 'video-' + job.get('quality', 'best') + ('p' if job.get('quality', '').isdigit() else '')
+        output_template = '%(title).100B [%(id)s] [' + preset + '].%(ext)s'
     cmd += ['--no-playlist', '--no-simulate', '--newline', '--progress', '--progress-delta', '0.5',
             '--sleep-requests', '1', '--sleep-interval', '5', '--max-sleep-interval', '10',
             '--continue', '--part', '--no-overwrites', '--abort-on-error', '--abort-on-unavailable-fragments',
             '--retries', '3', '--fragment-retries', '3', '--extractor-retries', '2', '--file-access-retries', '2',
             '--retry-sleep', 'http:exp=1:8', '--retry-sleep', 'fragment:exp=1:8',
             '--concurrent-fragments', '1', '--windows-filenames', '--trim-filenames', '160',
-            '--paths', str(job['output_dir']), '--output', '%(title).110B [%(id)s].%(ext)s',
+            '--paths', str(job['output_dir']), '--output', output_template,
             '--progress-template', 'download:__HARBOR_PROGRESS__%(progress)j',
             '--progress-template', 'postprocess:__HARBOR_PROCESSING__%(progress.status)j',
             '--print', 'before_dl:__HARBOR_TITLE__%(title)j',
@@ -403,6 +410,25 @@ def is_playlist(url):
     return p.hostname in ('youtube.com', 'www.youtube.com', 'music.youtube.com') and p.path.rstrip('/') == '/playlist'
 
 
+def playlist_folder_name(title):
+    """One readable folder component that is legal on both Windows and macOS."""
+    title = unicodedata.normalize('NFC', str(title or 'Playlist'))
+    title = ''.join('_' if c in '<>:"/\\|?*' or unicodedata.category(c) == 'Cc' else c for c in title)
+    title = re.sub(r'\s+', ' ', title).strip().rstrip(' .')
+    if not title:
+        title = 'Playlist'
+    device = title.split('.')[0].rstrip(' ').upper()
+    if device in {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'} or re.fullmatch(r'(COM|LPT)[1-9¹²³]', device):
+        title = '_' + title
+    return title.encode('utf-8')[:120].decode('utf-8', errors='ignore').rstrip(' .') or 'Playlist'
+
+
+def playlist_identity(url):
+    ident = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get('list', [''])[0]
+    canonical = 'https://www.youtube.com/playlist?' + urllib.parse.urlencode({'list': ident}) if ident else url
+    return ident, canonical
+
+
 def expand_playlist(url, settings):
     data = run_listing(url, settings, timeout=120, limit=PLAYLIST_LIMIT + 1)
     raw = data.get('entries', [])
@@ -426,6 +452,7 @@ class Manager:
         self.state_path = self.data_dir / 'state.json'
         self.lock = threading.RLock()
         self.jobs = []
+        self.playlist_folders = []
         self.settings = {'output_dir': str(Path(default_output).resolve()), 'browser': 'none', 'browser_profile': '', 'max_attempts': 3}
         self.paused = False
         self.auth_issue = None
@@ -481,6 +508,14 @@ class Manager:
                 if issue:
                     job.update(auth_blocked=True, error_kind=issue['kind'])
                     self.auth_issue = issue
+            # Folder assignments outlive queue clearing, keeping name collisions stable.
+            assignments = data.get('playlist_folders', [])
+            if isinstance(assignments, list):
+                for item in assignments:
+                    if (isinstance(item, dict) and all(isinstance(item.get(k), str) for k in ('root', 'url', 'name'))
+                            and Path(item['root']).is_absolute() and item['name'] == playlist_folder_name(item['name'])
+                            and is_playlist(item['url'])):
+                        self.playlist_folders.append({k: item[k] for k in ('root', 'url', 'name')})
             saved_issue = data.get('auth_issue')
             if self.auth_issue is None and isinstance(saved_issue, dict) and saved_issue.get('kind') in {'youtube_login', 'rate_limit', 'browser_cookies'}:
                 self.auth_issue = dict(saved_issue, can_retry=False)
@@ -490,11 +525,12 @@ class Manager:
             backup = self.data_dir / f'state.corrupt-{time.time_ns()}.json'
             shutil.copy2(self.state_path, backup)
             self.jobs = []
+            self.playlist_folders = []
             self.settings = {'output_dir': str(default_download_dir()), 'browser': 'none', 'browser_profile': '', 'max_attempts': 3}
             self.state_warning = f'Queue state was unreadable. A copy was preserved at {backup}. ({exc})'
 
     def _save(self):
-        payload = {'version': 1, 'jobs': self.jobs, 'settings': self.settings, 'paused': self.paused, 'auth_issue': dict(self.auth_issue, can_retry=False) if self.auth_issue else None}
+        payload = {'version': 1, 'jobs': self.jobs, 'playlist_folders': self.playlist_folders, 'settings': self.settings, 'paused': self.paused, 'auth_issue': dict(self.auth_issue, can_retry=False) if self.auth_issue else None}
         fd, name = tempfile.mkstemp(prefix='.state-', dir=self.data_dir)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as handle:
@@ -588,7 +624,10 @@ class Manager:
                 if not playlists:
                     raise ValueError('This is a playlist. Search Playlists and explicitly select it to queue its videos.')
                 expanded = expand_playlist(url, dict(self.settings))
-                entries.extend(expanded['entries'])
+                playlist_id, playlist_url = playlist_identity(url)
+                playlist_title = str(expanded.get('title') or titles.get(url) or 'Playlist')
+                entries.extend(dict(entry, playlist_id=playlist_id, playlist_url=playlist_url, playlist_title=playlist_title)
+                               for entry in expanded['entries'])
                 if expanded['truncated']:
                     notices.append(f'Only the first {PLAYLIST_LIMIT} entries of {expanded["title"]} were queued.')
             else:
@@ -601,22 +640,51 @@ class Manager:
             if len(self.jobs) + len(entries) > 5000:
                 raise ValueError('The queue has reached 5,000 entries. Start a fresh data folder to create another queue.')
             # Avoid duplicate active selections. Completed files may be intentionally downloaded again.
-            active_urls = {(j['url'], j['mode'], j['quality']) for j in self.jobs if j['status'] not in {'cancelled', 'completed', 'failed'}}
+            active_urls = {(j['url'], j['mode'], j['quality'], j.get('playlist_url')) for j in self.jobs if j['status'] not in {'cancelled', 'completed', 'failed'}}
             added = []
+            assignments = list(self.playlist_folders)
             for entry in entries:
-                if (entry['url'], mode, quality) in active_urls:
+                key = (entry['url'], mode, quality, entry.get('playlist_url'))
+                if key in active_urls:
                     continue
                 ident = secrets.token_hex(6)
+                output_dir = Path(self.settings['output_dir']) / ident
+                if entry.get('playlist_url'):
+                    output_dir = self._playlist_output_dir(entry, assignments)
                 job = {'id': ident, 'url': entry['url'], 'title': entry['title'], 'status': 'queued', 'mode': mode, 'quality': quality,
                        'progress': None, 'downloaded_bytes': 0, 'total_bytes': None, 'speed': None, 'eta': None, 'attempt': 0,
                        'error': None, 'recovery': None, 'files': [], 'logs': [], 'created_at': time.time(),
-                       'output_dir': str(Path(self.settings['output_dir']) / ident)}
-                self.jobs.append(job)
+                       'output_dir': str(output_dir)}
+                if entry.get('playlist_url'):
+                    job.update({k: entry[k] for k in ('playlist_id', 'playlist_title', 'playlist_url')})
                 added.append(job)
-                active_urls.add((entry['url'], mode, quality))
+                active_urls.add(key)
+            self.jobs.extend(added)
+            self.playlist_folders = assignments
             self._save()
             self._wake.set()
             return {'jobs': copy.deepcopy(added), 'notices': notices}
+
+    def _playlist_output_dir(self, entry, assignments):
+        root = Path(self.settings['output_dir']).resolve()
+        url = entry['playlist_url']
+        assignment = next((p for p in assignments if p['root'] == str(root) and p['url'] == url), None)
+        if assignment is None:
+            name = playlist_folder_name(entry['playlist_title'])
+            used = {p['name'].casefold() for p in assignments if p['root'] == str(root)}
+            if name.casefold() in used or ((root / name).exists() and not (root / name).is_dir()):
+                suffix = ' [' + hashlib.sha256(url.encode('utf-8')).hexdigest()[:8] + ']'
+                name = playlist_folder_name(name.encode('utf-8')[:100].decode('utf-8', errors='ignore') + suffix)
+                counter = 2
+                while name.casefold() in used or ((root / name).exists() and not (root / name).is_dir()):
+                    name = playlist_folder_name(entry['playlist_title']).encode('utf-8')[:90].decode('utf-8', errors='ignore') + suffix + f' ({counter})'
+                    counter += 1
+            assignment = {'root': str(root), 'url': url, 'name': name}
+            assignments.append(assignment)
+        folder = root / assignment['name']
+        if folder.is_symlink() or folder.resolve().parent != root:
+            raise ValueError('The playlist folder points outside the download destination. Choose another destination in Preferences.')
+        return folder
 
     def _job(self, ident):
         for job in self.jobs:
@@ -987,7 +1055,10 @@ class Manager:
         has_audio = any(s.get('codec_type') == 'audio' for s in info.get('streams', []))
         if source.suffix.lower() == '.mp4' and h264_compatible(info, require_mp4=True, require_audio=has_audio):
             return str(source)
-        final = source.with_name(source.stem[:100] + ' [H264].mp4')
+        with self.lock:
+            grouped = bool(self._job(ident).get('playlist_url'))
+        # Playlist filenames retain their video ID and preset in the shared folder.
+        final = source.with_name((source.stem if grouped else source.stem[:100]) + ' [H264].mp4')
         if final.is_file() and final.stat().st_size:
             try:
                 if h264_compatible(probe_media(final), require_mp4=True, require_audio=has_audio):

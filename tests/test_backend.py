@@ -513,7 +513,7 @@ class SearchAndPlaylistTests(unittest.TestCase):
                 with mock.patch.object(harbor, "run_listing", return_value={"title": "A playlist", "entries": entries}):
                     result = manager.add_jobs(["https://www.youtube.com/playlist?list=PL-example"], playlists=True)
                 self.assertEqual(len(result["jobs"]), 3)
-                self.assertEqual(len({job["output_dir"] for job in result["jobs"]}), 3)
+                self.assertEqual({job["output_dir"] for job in result["jobs"]}, {str((root / "downloads" / "A playlist").resolve())})
                 self.assertEqual({job["title"] for job in result["jobs"]}, {"Video 0", "Video 1", "Video 2"})
                 self.assertTrue(all(job["status"] == "queued" for job in result["jobs"]))
             finally:

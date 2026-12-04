@@ -179,7 +179,7 @@ $("search-results").addEventListener("click",e=>{if(e.target.closest("a,input"))
 document.querySelectorAll("[data-kind]").forEach(button=>button.addEventListener("click",()=>{searchKind=button.dataset.kind;document.querySelectorAll("[data-kind]").forEach(el=>{el.classList.toggle("active",el===button);el.setAttribute("aria-pressed",String(el===button));});results=[];selection.clear();renderResults();$("search-status").classList.add("hidden");}));
 $("playlist-cancel").addEventListener("click",()=>$("playlist-dialog").close("cancel"));
 $("playlist-confirm").addEventListener("click",()=>$("playlist-dialog").close("confirm"));
-async function confirmPlaylists(count){$("playlist-confirm-text").textContent=`Every available video from ${count===1?"the selected playlist":`${count} selected playlists`} will be added to your queue.`;$("playlist-dialog").returnValue="";$("playlist-dialog").showModal();return new Promise(resolve=>$("playlist-dialog").addEventListener("close",()=>resolve($("playlist-dialog").returnValue==="confirm"),{once:true}));}
+async function confirmPlaylists(count){$("playlist-confirm-text").textContent=`Every available video from ${count===1?"the selected playlist":`${count} selected playlists`} will be added to your queue. Each playlist is saved in a folder named after it.`;$("playlist-dialog").returnValue="";$("playlist-dialog").showModal();return new Promise(resolve=>$("playlist-dialog").addEventListener("close",()=>resolve($("playlist-dialog").returnValue==="confirm"),{once:true}));}
 $("download-form").addEventListener("submit",async e=>{
   e.preventDefault();if(adding||clearing)return;$("form-error").classList.add("hidden");
   try{

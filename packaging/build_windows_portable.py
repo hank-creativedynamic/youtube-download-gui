@@ -199,6 +199,7 @@ def build(assets: Path, output: Path, zig: str, cache: Path) -> dict:
             "Keep the app, bin, and python folders beside the executable.\n"
             "Settings and queue: %LOCALAPPDATA%\\youtube download gui\n"
             "Your default browser displays the local interface. Internet access is required to search and download.\n"
+            "Playlist videos share a folder named after the playlist inside your download folder; unsupported filename characters are cleaned up.\n"
             "If YouTube asks you to sign in, open Preferences > Use a browser login and choose the browser where you use YouTube; Brave is supported.\n"
             "Sign in and complete any YouTube verification in that browser, then use Test YouTube access and Retry affected downloads in the app.\n"
             "Optional browser profile accepts a folder name such as Default or Profile 1; leave it blank for the most recently used profile.\n"
