@@ -43,7 +43,9 @@ The queue pauses when YouTube requires sign-in so the same problem does not keep
 
 On macOS, reading Brave's session may show a Keychain permission prompt. If macOS denies access to Brave's profile, allow browser-data access for **youtube download gui** in **Privacy & Security**, reopen the app, then test access again. The app reports that permission failure explicitly.
 
-On Windows, a browser can lock its cookie database. If that error appears, display the interface in another browser before fully quitting the signed-in browser; keep the signed-in browser closed while downloading. Firefox is also a supported login source. Use the error guidance in **Details** for browser or system access problems.
+On Windows, a browser can lock its cookie database. If that error appears, display the interface in another browser before fully quitting the signed-in browser; keep the signed-in browser closed while downloading. A **DPAPI** or cookie decryption error means the downloader could not read that browser's saved session. For downloads that need sign-in, sign in to YouTube in **Firefox**, select **Firefox** in Preferences, and test access again.
+
+If a selected browser login cannot be read, public searches, playlist listings, and downloads try public access without that login. The saved browser and profile choice stay unchanged. **Test YouTube access** still tests the selected login directly, so it can identify a login that needs attention. A public attempt can still fail when the site requires sign-in or verification. Use the error guidance in **Details** for browser or system access problems.
 
 A valid browser session can still encounter YouTube verification or request limits; it does not guarantee access to every video. See yt-dlp's [cookie guidance](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp) and [YouTube session guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies).
 

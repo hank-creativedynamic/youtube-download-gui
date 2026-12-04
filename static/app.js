@@ -165,18 +165,20 @@ async function search(){
   searching=true;const kind=searchKind;$("search-button").disabled=true;$("search-button").textContent="Searching…";
   document.querySelectorAll("[data-kind]").forEach(button=>button.disabled=true);
   $("search-status").className="search-status";$("search-status").textContent=`Searching YouTube for ${kind}. This may take up to a minute…`;
+  $("search-login-notice").classList.add("hidden");$("search-login-message").textContent="";$("search-login-help").classList.add("hidden");
   $("form-error").classList.add("hidden");results=[];selection.clear();renderResults();
-  try{const response=await api("/search",{query,kind});results=response.results||[];resultKind=response.kind||kind;renderResults();$("search-status").textContent=results.length?`${results.length} result${results.length===1?"":"s"} for “${query}”. Select the ones you want to download.`:`No ${kind} found. Try a different search or paste a direct link.`;}
-  catch(error){$("search-status").className="search-status error";$("search-status").textContent=error.message;}
+  try{const response=await api("/search",{query,kind});results=response.results||[];resultKind=response.kind||kind;renderResults();$("search-status").textContent=results.length?`${results.length} result${results.length===1?"":"s"} for “${query}”. Select the ones you want to download.`:`No ${kind} found. Try a different search or paste a direct link.`;if(response.warning){$("search-login-message").textContent=compactMessage(response.warning,"",420);$("search-login-notice").classList.remove("hidden");$("search-login-help").classList.toggle("hidden",response.cookie_fallback!==true);}}
+  catch(error){$("search-status").className="search-status error";$("search-status").textContent=compactMessage(error.message,"Search could not be completed.",420);}
   finally{searching=false;$("search-button").disabled=false;$("search-button").textContent="Search";document.querySelectorAll("[data-kind]").forEach(button=>button.disabled=false);}
 }
 $("search-button").addEventListener("click",search);
+$("search-login-help").addEventListener("click",()=>openSettings(true));
 $("search-query").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();search();}});
 $("search-results").addEventListener("change",e=>{if(e.target.matches("[data-select]")){const index=Number(e.target.dataset.select);e.target.checked?selection.add(index):selection.delete(index);syncSelection();}});
 $("select-all").addEventListener("change",e=>{selection=e.target.checked?new Set(results.map((_,i)=>i)):new Set();syncSelection();});
 $("search-results").addEventListener("click",e=>{if(e.target.closest("a,input"))return;const article=e.target.closest("[data-result]");if(!article)return;const index=Number(article.dataset.result);selection.has(index)?selection.delete(index):selection.add(index);syncSelection();});
  document.querySelectorAll("[data-entry]").forEach(button=>button.addEventListener("click",()=>{if(adding)return;entryMode=button.dataset.entry;document.querySelectorAll("[data-entry]").forEach(el=>{el.classList.toggle("active",el===button);el.setAttribute("aria-pressed",String(el===button));});$("search-panel").classList.toggle("hidden",entryMode!=="search");$("links-panel").classList.toggle("hidden",entryMode!=="links");$("form-error").classList.add("hidden");syncAddButton();}));
-document.querySelectorAll("[data-kind]").forEach(button=>button.addEventListener("click",()=>{searchKind=button.dataset.kind;document.querySelectorAll("[data-kind]").forEach(el=>{el.classList.toggle("active",el===button);el.setAttribute("aria-pressed",String(el===button));});results=[];selection.clear();renderResults();$("search-status").classList.add("hidden");}));
+document.querySelectorAll("[data-kind]").forEach(button=>button.addEventListener("click",()=>{searchKind=button.dataset.kind;document.querySelectorAll("[data-kind]").forEach(el=>{el.classList.toggle("active",el===button);el.setAttribute("aria-pressed",String(el===button));});results=[];selection.clear();renderResults();$("search-status").classList.add("hidden");$("search-login-notice").classList.add("hidden");}));
 $("playlist-cancel").addEventListener("click",()=>$("playlist-dialog").close("cancel"));
 $("playlist-confirm").addEventListener("click",()=>$("playlist-dialog").close("confirm"));
 async function confirmPlaylists(count){$("playlist-confirm-text").textContent=`Every available video from ${count===1?"the selected playlist":`${count} selected playlists`} will be added to your queue. Each playlist is saved in a folder named after it.`;$("playlist-dialog").returnValue="";$("playlist-dialog").showModal();return new Promise(resolve=>$("playlist-dialog").addEventListener("close",()=>resolve($("playlist-dialog").returnValue==="confirm"),{once:true}));}
@@ -276,7 +278,7 @@ function renderAuth(){
   const key=String(issue.kind||"")+":"+String(issue.url||"");if(key!==authIssueKey){authFeedback="";authIssueKey=key;}
   $("auth-title").textContent=issue.title||"YouTube access needs attention";
   $("auth-message").textContent=compactMessage(issue.message,"The queue is paused so more downloads do not fail.",420);
-  $("auth-instructions").textContent=issue.kind==="rate_limit"?"Wait for YouTube’s request limit to clear, then test access. You can also choose a signed-in browser in Preferences if YouTube asks you to sign in.":"Choose the browser you use for YouTube in Preferences and sign in there. Open the video, complete any checks, then test access before retrying.";
+  $("auth-instructions").textContent=issue.kind==="rate_limit"?"Wait for YouTube’s request limit to clear, then test access. You can also choose a signed-in browser in Preferences if YouTube asks you to sign in.":issue.kind==="browser_cookies"?"Check the selected browser profile and any system permission prompt. For a Windows decryption error, sign in to YouTube in Firefox, choose Firefox in Preferences, then test access.":"Choose the browser you use for YouTube in Preferences and sign in there. Open the video, complete any checks, then test access before retrying.";
   const busy=authTesting||authRetrying||clearing;
   $("auth-test").disabled=busy;$("auth-test").textContent=authTesting?"Testing access…":"Test YouTube access";
   $("auth-open-video").disabled=authOpening||authRetrying||clearing||!issue.url;

@@ -144,10 +144,33 @@ def validate_url(value):
     return value
 
 
+def browser_cookie_error(text):
+    s = str(text).lower()
+    if 'dpapi' in s and any(p in s for p in ('decrypt', 'cryptunprotectdata')):
+        return True
+    if any(p in s for p in ('unable to extract browser cookies', 'failed to extract cookies', 'failed to load cookies', 'keychain access denied')):
+        return True
+    return 'cookie' in s and any(p in s for p in ('failed to decrypt', 'could not decrypt', 'could not copy', 'could not find', 'permission denied', 'access is denied', 'database is locked', 'app-bound encryption'))
+
+
+def browser_cookie_message(text):
+    s = str(text).lower()
+    if 'dpapi' in s or 'app-bound encryption' in s:
+        return 'Windows could not decrypt the selected browser login. For videos that need sign-in, sign in to YouTube in Firefox and choose Firefox in Preferences, then test access.'
+    if 'macos denied access' in s:
+        return 'macOS denied access to the browser profile. Open Privacy & Security > Files & Folders > youtube download gui and allow the selected browser, then reopen the app and test access.'
+    return 'The selected browser login could not be read. Check the browser/profile and system permission prompts. If its cookie database is locked, fully quit that browser. Firefox is another supported login source.'
+
+
+PUBLIC_LOGIN_FALLBACK = 'The browser login could not be read. Public results are shown without it. Your saved login choice is unchanged; sign-in-required downloads need a readable browser login, such as Firefox.'
+
+
 def classify_error(text):
     s = text.lower()
     if any(x in s for x in ('no space left', 'disk full', 'not enough space')):
         return 'disk', 'Free disk space, then retry. Partial files are kept.', False
+    if browser_cookie_error(text):
+        return 'authentication', browser_cookie_message(text), False
     if any(x in s for x in ('permission denied', 'access is denied', 'read-only file system')):
         return 'permission', 'Make this download folder writable, or choose a new destination in Settings and add the link again.', False
     if any(x in s for x in ('sign in', 'login required', 'cookies', 'age-restricted', 'private video', 'video is private', 'authentication', 'confirm you', 'members-only')):
@@ -173,11 +196,9 @@ def auth_issue_from_error(text, url):
     if youtube and ('http error 429' in s or 'too many requests' in s or "this content isn't available, try again later" in s or 'rate limit' in s):
         return {'kind': 'rate_limit', 'title': 'YouTube needs a break',
                 'message': 'YouTube has temporarily limited requests. Keep the queue paused, wait, then test access before retrying. Downloads are spaced out to reduce repeated failures.', 'url': url, 'can_retry': False}
-    cookie_failure = any(phrase in s for phrase in ('failed to decrypt', 'could not decrypt', 'unable to extract browser cookies', 'failed to extract cookies', 'could not copy chrome cookie database', 'could not copy brave cookie database', 'could not find brave cookies database', 'could not find chrome cookies database', 'cookie database is locked', 'cookies database is locked', 'keychain access denied'))
-    cookie_failure = cookie_failure or ('cookie' in s and any(p in s for p in ('could not copy', 'could not find', 'permission denied', 'keychain', 'dpapi')))
-    if cookie_failure:
+    if browser_cookie_error(text):
         return {'kind': 'browser_cookies', 'title': 'Browser login could not be read',
-                'message': 'The selected browser login could not be read. Check the browser/profile and any system permission prompt. If the cookie database is locked, fully quit that browser before testing again. Firefox is another supported option.', 'url': url, 'can_retry': False}
+                'message': browser_cookie_message(text), 'url': url, 'can_retry': False}
     return None
 
 
@@ -338,7 +359,16 @@ def run_listing(target, settings, timeout=90, limit=10):
     if not LISTING_SLOTS.acquire(blocking=False):
         raise ValueError('Two searches or playlists are already loading. Wait for one to finish.')
     try:
-        return _run_listing(target, settings, timeout, limit)
+        try:
+            return _run_listing(target, settings, timeout, limit)
+        except ValueError as exc:
+            if settings.get('browser', 'none') == 'none' or not browser_cookie_error(str(exc)):
+                raise
+            # Public listings can work even when the opted-in login is unreadable.
+            anonymous = dict(settings, browser='none', browser_profile='')
+            data = _run_listing(target, anonymous, timeout, limit)
+            data['_cookie_fallback'] = True
+            return data
     finally:
         LISTING_SLOTS.release()
 
@@ -353,11 +383,19 @@ def _run_listing(target, settings, timeout=90, limit=10):
     except subprocess.TimeoutExpired as exc:
         raise ValueError('Search timed out. Check your connection and try again.') from exc
     if p.returncode:
-        message = clean_log(p.stderr[-5000:])
+        if browser_cookie_error(p.stderr):
+            # Keep a private classification marker, never the repeated engine traceback.
+            raise ValueError('Unable to extract browser cookies. ' + browser_cookie_message(p.stderr))
+        lines = list(dict.fromkeys(clean_log(line).strip() for line in p.stderr[-5000:].splitlines() if line.strip()))
+        errors = [line for line in lines if line.upper().startswith('ERROR:')]
+        message = '\n'.join((errors or lines)[-2:]) or f'Engine exited with code {p.returncode}.'
         _, recovery, _ = classify_error(message)
         raise ValueError(message[-1200:] + '\n' + recovery)
     try:
-        return json.loads(p.stdout)
+        data = json.loads(p.stdout)
+        if not isinstance(data, dict):
+            raise ValueError('Expected a listing object.')
+        return data
     except (ValueError, TypeError) as exc:
         raise ValueError('The engine returned unreadable results. Update the engine and try again.') from exc
 
@@ -402,7 +440,10 @@ def search(query, kind, settings):
                 continue
         if len(results) == 10:
             break
-    return {'results': results, 'query': query, 'kind': kind}
+    result = {'results': results, 'query': query, 'kind': kind}
+    if data.get('_cookie_fallback'):
+        result.update(cookie_fallback=True, warning=PUBLIC_LOGIN_FALLBACK)
+    return result
 
 
 def is_playlist(url):
@@ -441,8 +482,11 @@ def expand_playlist(url, settings):
         if item['url'] not in seen:
             seen.add(item['url'])
             entries.append(item)
-    return {'title': data.get('title') or 'Playlist', 'entries': entries,
-            'truncated': len(raw) > PLAYLIST_LIMIT, 'limit': PLAYLIST_LIMIT}
+    result = {'title': data.get('title') or 'Playlist', 'entries': entries,
+              'truncated': len(raw) > PLAYLIST_LIMIT, 'limit': PLAYLIST_LIMIT}
+    if data.get('_cookie_fallback'):
+        result.update(cookie_fallback=True, warning=PUBLIC_LOGIN_FALLBACK)
+    return result
 
 
 class Manager:
@@ -628,6 +672,8 @@ class Manager:
                 playlist_title = str(expanded.get('title') or titles.get(url) or 'Playlist')
                 entries.extend(dict(entry, playlist_id=playlist_id, playlist_url=playlist_url, playlist_title=playlist_title)
                                for entry in expanded['entries'])
+                if expanded.get('cookie_fallback'):
+                    notices.append(PUBLIC_LOGIN_FALLBACK)
                 if expanded['truncated']:
                     notices.append(f'Only the first {PLAYLIST_LIMIT} entries of {expanded["title"]} were queued.')
             else:
@@ -832,7 +878,10 @@ class Manager:
             if job['status'] != 'queued' or self._closed.is_set():
                 return
             settings = dict(self.settings)
-        for attempt in range(1, settings['max_attempts'] + 1):
+        attempt = 0
+        cookie_fallback = False
+        while attempt < settings['max_attempts']:
+            attempt += 1
             with self.lock:
                 if ident in self._stop_flags or self._closed.is_set():
                     return
@@ -843,12 +892,25 @@ class Manager:
                 raise ValueError('yt-dlp is missing or cannot run. Open Engine status and update the engine.')
             if not health['ffmpeg']['ok']:
                 raise ValueError('FFmpeg and ffprobe are required. Install them and reopen youtube download gui, then retry.')
-            ensure_browser_access(settings)
+            try:
+                ensure_browser_access(settings)
+            except ValueError as exc:
+                if not cookie_fallback and settings.get('browser', 'none') != 'none' and browser_cookie_error(str(exc)):
+                    settings = dict(settings, browser='none', browser_profile='')
+                    cookie_fallback = True
+                    attempt -= 1
+                    with self.lock:
+                        job.update(browser_login_fallback=True, auth_recovered=True)
+                        job['logs'].append('Browser login could not be read. Trying this download once without a browser login; saved preferences are unchanged.')
+                    continue
+                raise
             Path(job['output_dir']).mkdir(parents=True, exist_ok=True)
             if shutil.disk_usage(job['output_dir']).free < 64 * 1024 * 1024:
                 raise OSError('Not enough space: less than 64 MB free in the destination.')
             command = build_command(job, settings)
             lines = queue.Queue()
+            run_logs = []
+            cookie_error_text = ''
             files = []
             last_activity = time.monotonic()
             saved_at = 0
@@ -911,7 +973,11 @@ class Manager:
                         elif line.startswith('__HARBOR_PROCESSING__'):
                             job['status'] = 'processing'
                         else:
-                            job['logs'].append(clean_log(line))
+                            if browser_cookie_error(line):
+                                cookie_error_text = clean_log(line)
+                            run_logs.append(clean_log(line))
+                            run_logs = run_logs[-12:]
+                            job['logs'].append(run_logs[-1])
                             job['logs'] = job['logs'][-300:]
                         # A stop request wins over any late progress from the dying process.
                         if ident in self._stop_flags:
@@ -934,7 +1000,8 @@ class Manager:
                     files = [self._convert_h264(ident, Path(path)) for path in inputs]
                 except Exception as exc:
                     with self.lock:
-                        job['logs'].append('H.264 MP4 conversion failed: ' + clean_log(str(exc)))
+                        run_logs.append('H.264 MP4 conversion failed: ' + clean_log(str(exc)))
+                        job['logs'].append(run_logs[-1])
                     returncode = 1
             with self.lock:
                 if ident in self._stop_flags or self._closed.is_set():
@@ -951,7 +1018,17 @@ class Manager:
                         job.update(status='completed', progress=100, speed=None, eta=None, error=None, recovery=None)
                         self._save()
                         return
-                error = error or ('Download stalled without output. Partial files were kept.' if stalled else '\n'.join(job['logs'][-12:]) or f'Engine exited with code {returncode}.')
+                error = error or ('Download stalled without output. Partial files were kept.' if stalled else '\n'.join(run_logs[-12:]) or f'Engine exited with code {returncode}.')
+                if returncode != 0 and cookie_error_text and cookie_error_text not in error:
+                    error = cookie_error_text + '\n' + error
+                if not cookie_fallback and settings.get('browser', 'none') != 'none' and browser_cookie_error(error):
+                    settings = dict(settings, browser='none', browser_profile='')
+                    cookie_fallback = True
+                    attempt -= 1
+                    job.update(browser_login_fallback=True, auth_recovered=True)
+                    job['logs'].append('Browser login could not be read. Trying this download once without a browser login; saved preferences are unchanged.')
+                    self._save()
+                    continue
                 _, recovery, retryable = classify_error(error)
                 job.update(error=error, recovery=recovery, speed=None, eta=None)
                 if auth_issue_from_error(error, job['url']) or not retryable or attempt >= settings['max_attempts']:

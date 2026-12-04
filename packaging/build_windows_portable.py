@@ -204,6 +204,8 @@ def build(assets: Path, output: Path, zig: str, cache: Path) -> dict:
             "Sign in and complete any YouTube verification in that browser, then use Test YouTube access and Retry affected downloads in the app.\n"
             "Optional browser profile accepts a folder name such as Default or Profile 1; leave it blank for the most recently used profile.\n"
             "If Windows reports a locked cookie database, display this interface in another browser before fully quitting the signed-in browser; keep that browser closed during downloads. Firefox is another supported login source.\n"
+            "A DPAPI or cookie decryption error means the saved browser session could not be read. Public searches, playlist listings, and downloads try public access without that login; your saved browser/profile choice stays unchanged.\n"
+            "For downloads that require sign-in, sign in to YouTube in Firefox, select Firefox in Preferences, and test access again. Test YouTube access always checks the selected login directly.\n"
             "Windows 10/11 x64. This build was assembled on macOS and requires verification on Windows.\n"
             "Read component-manifest.json and licenses for bundled component provenance.\n", encoding="utf-8")
         build_launcher(zig, bundle / (APP_NAME + ".exe"), cache.resolve())
